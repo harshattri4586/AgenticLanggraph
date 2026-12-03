@@ -1,0 +1,64 @@
+================================================================================
+ENTERPRISE LLM PRODUCTION & DEPLOYMENT GUIDE (v3.4)
+Last Updated: November 2026
+Owner: Platform AI Engineering Team
+================================================================================
+
+1. OVERVIEW & ARCHITECTURE STANDARDS
+Deploying Large Language Models (LLMs) in production requires strict adherence to latency, cost, and hallucination guardrails. All internal applications must route model calls through the centralized AI Gateway rather than calling vendor APIs directly.
+
+Key Architectural Rules:
+- Direct client-to-vendor API calls are prohibited in production environments.
+- All stateful agent workflows must use LangGraph with PostgreSQL checkpointing enabled.
+- Every LLM response exposed to end users must include a trace ID logged to OpenTelemetry.
+
+2. APPROVED MODELS & EMBEDDINGS
+To prevent version drift and unexpected billing spikes, teams must use only the following approved models:
+
+2.1 Embedding Models
+- Primary Embedding Model: models/gemini-embedding-001 (Output dimension: 768 or 3072; default is 768 for standard vector stores).
+- Legacy Embedding Model: text-embedding-004 (Deprecated; scheduled for full removal on March 15, 2027).
+- Rule: Never mix embeddings from different models within the same vector index. Re-indexing is mandatory when upgrading embedding models.
+
+2.2 Generative Models
+- Low-Latency / High-Throughput Tasks (Classification, Routing, Extraction): gemini-2.5-flash (Target P95 latency: < 800 ms).
+- Complex Reasoning / Multi-Step Agent Planning: gemini-2.5-pro (Target P95 latency: < 3.5 seconds).
+
+3. RAG PIPELINE & CHUNKING SPECIFICATIONS
+Retrieval-Augmented Generation (RAG) is the mandatory pattern for grounding responses in proprietary company data. Fine-tuning is only permitted after RAG retrieval accuracy has been benchmarked below 75%.
+
+3.1 Document Ingestion & Chunking
+- Recommended Splitter: RecursiveCharacterTextSplitter.
+- Standard Chunk Size: 800 tokens (approximately 3,200 characters).
+- Standard Chunk Overlap: 120 tokens (15% overlap) to preserve cross-boundary context.
+- Metadata Requirements: Every chunk must store `source_filename`, `department`, `last_updated`, and `security_clearance` (public, internal, or confidential).
+
+3.2 Retrieval & Reranking
+- Vector Database: pgvector (for datasets under 5 million vectors) or Qdrant (for datasets exceeding 5 million vectors).
+- Hybrid Search: Combine dense vector similarity (weight: 0.7) with BM25 keyword search (weight: 0.3).
+- Top-K Retrieval: Fetch top 20 candidates initially, then apply a cross-encoder reranker to pass the top 5 chunks to the LLM context window.
+
+4. SECURITY, SECRETS & RATE LIMITS
+4.1 Credential Management
+- API keys must never be hardcoded in source code or committed to Git repositories.
+- Local Development: Store keys in a `.env` file using the variable name `GOOGLE_API_KEY` and add `.env` to `.gitignore`.
+- Production Environments: Inject secrets dynamically via AWS Secrets Manager or HashiCorp Vault at runtime.
+
+4.2 Quotas & Guardrails
+- Default Rate Limit per Service: 600 requests per minute (RPM) and 1,000,000 tokens per minute (TPM).
+- Input Guardrail: Reject or truncate user prompts exceeding 16,000 tokens.
+- PII Redaction: All logs must pass through Microsoft Presidio to strip emails, phone numbers, and government IDs before storage.
+
+5. INCIDENT RESPONSE & FALLBACKS
+If the primary LLM provider experiences an outage (HTTP 503 or latency > 10 seconds for 3 consecutive minutes):
+1. The AI Gateway automatically trips the circuit breaker.
+2. Non-critical background batch jobs are paused immediately.
+3. User-facing RAG endpoints degrade gracefully by returning the top 3 retrieved source excerpts directly with the message: "AI summarization is temporarily unavailable. Showing top matching documents."
+4. Page the On-Call AI Engineer via PagerDuty if error rates exceed 5% over a 5-minute window.
+
+6. SAMPLE EVALUATION BENCHMARKS (INTERNAL QA)
+Before promoting a RAG pipeline to production, it must pass the Golden Dataset evaluation (250 curated question-answer pairs):
+- Context Recall: >= 0.85
+- Faithfulness (Groundedness): >= 0.90
+- Answer Relevance: >= 0.85
+- Hallucination Rate: < 2.0%

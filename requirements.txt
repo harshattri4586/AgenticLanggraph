@@ -10,4 +10,5 @@ langchain-text-splitters
 langchain-community
 streamlit
 faiss-cpu
+langchain_google_genai
 langgraph-cli[inmem]
