@@ -6,4 +6,8 @@ langchain-groq
 langchain_tavily
 langchain-mcp-adapters
 mcp
+langchain-text-splitters
+langchain-community
+streamlit
+faiss-cpu
 langgraph-cli[inmem]
